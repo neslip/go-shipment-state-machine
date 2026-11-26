@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: Shipment State Machine API
+  version: 1.0.0
+  description: |
+    Shipment lifecycle with an explicit transition table, guards,
+    optimistic concurrency and an append-only audit log.
+servers:
+  - url: http://localhost:8080
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "204":
+          description: Healthy
+  /shipments:
+    post:
+      summary: Create a shipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShipmentRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "400":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /shipments/{id}:
+    get:
+      summary: Get a shipment
+      parameters:
+        - $ref: "#/components/parameters/ShipmentID"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "404":
+          $ref: "#/components/responses/Error"
+  /shipments/{id}/transitions:
+    post:
+      summary: Apply a state transition
+      parameters:
+        - $ref: "#/components/parameters/ShipmentID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransitionRequest"
+      responses:
+        "200":
+          description: Transition applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: Invalid transition, retry limit reached or version conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /shipments/{id}/events:
+    get:
+      summary: Audit log of a shipment
+      parameters:
+        - $ref: "#/components/parameters/ShipmentID"
+      responses:
+        "200":
+          description: Events ordered by sequence
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+        "404":
+          $ref: "#/components/responses/Error"
+components:
+  parameters:
+    ShipmentID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Status:
+      type: string
+      enum: [created, ready_for_pickup, in_transit, delivered, failed, returned, cancelled]
+    DeliveryMethod:
+      type: string
+      enum: [home_delivery, store_pickup]
+    CreateShipmentRequest:
+      type: object
+      required: [order_id, delivery_method]
+      properties:
+        order_id:
+          type: string
+          example: ord_42
+        delivery_method:
+          $ref: "#/components/schemas/DeliveryMethod"
+    TransitionRequest:
+      type: object
+      required: [to]
+      properties:
+        to:
+          $ref: "#/components/schemas/Status"
+        reason:
+          type: string
+          description: Required for cancelled, failed and returned
+        actor:
+          type: string
+          example: courier_7
+        expected_version:
+          type: integer
+          description: Optional optimistic lock. Fails with 409 if stale.
+    Shipment:
+      type: object
+      properties:
+        id:
+          type: string
+        order_id:
+          type: string
+        delivery_method:
+          $ref: "#/components/schemas/DeliveryMethod"
+        status:
+          $ref: "#/components/schemas/Status"
+        attempts:
+          type: integer
+        version:
+          type: integer
+        allowed_transitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Status"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Event:
+      type: object
+      properties:
+        sequence:
+          type: integer
+        from:
+          $ref: "#/components/schemas/Status"
+        to:
+          $ref: "#/components/schemas/Status"
+        reason:
+          type: string
+        actor:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum: [bad_request, invalid_input, reason_required, not_found, invalid_transition, max_attempts_reached, version_conflict, internal]
+            message:
+              type: string
